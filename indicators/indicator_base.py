@@ -52,11 +52,17 @@ def calculate_rsi(series: pd.Series, period: int = 14) -> pd.Series:
     delta = series.diff()
     gain = (delta.where(delta > 0, 0)).rolling(window=period).mean()
     loss = (-delta.where(delta < 0, 0)).rolling(window=period).mean()
-    
-    # Avoid division by zero
-    rs = gain / loss.replace(0, np.inf)
+
+    rs = gain / loss
     rsi = 100 - (100 / (1 + rs))
-    
+
+    # Zero average loss must NOT be treated as infinite loss (the old
+    # loss.replace(0, inf) sent a pure uptrend to RSI 0 — inverted signal).
+    # Pure uptrend (gain>0, loss==0) => 100; flat (both 0) => neutral 50.
+    rsi = rsi.where(loss != 0, np.where(gain > 0, 100.0, 50.0))
+    # Preserve the warmup NaNs
+    rsi[gain.isna() | loss.isna()] = np.nan
+
     return rsi
 
 
@@ -233,16 +239,20 @@ def calculate_aroon(df: pd.DataFrame, period: int = 25) -> pd.DataFrame:
     """
     rolling_high = df['High'].rolling(window=period + 1)
     rolling_low = df['Low'].rolling(window=period + 1)
-    
+
+    # argmax/argmin position counts from the window START (0=oldest, period=now),
+    # so periods-since-extreme = period - idx. Aroon = 100*(period - since)/period
+    # = 100*idx/period. The old 100*(period - idx)/period was INVERTED (a high on
+    # the most recent bar scored 0 instead of 100).
     high_idx = rolling_high.apply(lambda x: x.argmax(), raw=True)
     low_idx = rolling_low.apply(lambda x: x.argmin(), raw=True)
-    
-    aroon_up = 100 * (period - high_idx) / period
-    aroon_down = 100 * (period - low_idx) / period
-    
+
+    aroon_up = 100 * high_idx / period
+    aroon_down = 100 * low_idx / period
+
     return pd.DataFrame({
         'aroon_up': aroon_up,
-        'aroon_down': arooon_down,
+        'aroon_down': aroon_down,
         'aroon_osc': aroon_up - aroon_down
     })
 

@@ -21,7 +21,8 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 from indicators.indicator_base import (
     calculate_sma, calculate_ema, calculate_rsi,
     calculate_macd, calculate_bollinger_bands, calculate_atr,
-    calculate_stochastic, calculate_all_indicators, get_indicator_columns
+    calculate_stochastic, calculate_aroon, calculate_all_indicators,
+    get_indicator_columns
 )
 
 
@@ -35,11 +36,10 @@ def test_sma():
     # SMA(3)
     sma_3 = calculate_sma(data, 3)
     assert sma_3.iloc[2] == 2.0  # (1+2+3)/3
-    assert sma_3.iloc[9] == 8.5  # (8+9+10)/3
-    assert sma_3.iloc[0] == np.nan  # Not enough data
+    assert sma_3.iloc[9] == 9.0  # (8+9+10)/3
+    assert pd.isna(sma_3.iloc[0])  # Not enough data (== np.nan is always False)
     
     print("  ✓ SMA test passed")
-    return True
 
 
 def test_ema():
@@ -54,7 +54,6 @@ def test_ema():
     assert not ema_10.isna().all()
     
     print("  ✓ EMA test passed")
-    return True
 
 
 def test_rsi():
@@ -64,17 +63,24 @@ def test_rsi():
     # Constant price should give RSI around 50
     data = pd.Series([50] * 30)
     rsi = calculate_rsi(data, 14)
-    
+
     # RSI should be close to 50 for constant prices
     assert 40 < rsi.iloc[-1] < 60, f"RSI {rsi.iloc[-1]} not in expected range"
-    
+
     # Strong uptrend should give high RSI
     uptrend = pd.Series(range(1, 31))  # 1-30
     rsi_uptrend = calculate_rsi(uptrend, 14)
     assert rsi_uptrend.iloc[-1] > 70, "RSI should be >70 for strong uptrend"
+
+    # Pure downtrend should give very low RSI (gain==0 path)
+    downtrend = pd.Series(range(30, 0, -1))
+    rsi_downtrend = calculate_rsi(downtrend, 14)
+    assert rsi_downtrend.iloc[-1] < 30, "RSI should be <30 for strong downtrend"
+
+    # Warmup NaNs are preserved
+    assert pd.isna(rsi.iloc[0])
     
     print("  ✓ RSI test passed")
-    return True
 
 
 def test_macd():
@@ -86,7 +92,7 @@ def test_macd():
     close = pd.Series(np.random.randn(100).cumsum() + 100)
     high = close * 1.02
     low = close * 0.98
-    volume = pd.Series(np.random.randn(100).abs() * 1000000)
+    volume = pd.Series(np.abs(np.random.randn(100)) * 1000000)
     
     df = pd.DataFrame({
         'Close': close,
@@ -103,7 +109,6 @@ def test_macd():
     assert len(macd_result) == 100
     
     print("  ✓ MACD test passed")
-    return True
 
 
 def test_bollinger_bands():
@@ -122,17 +127,20 @@ def test_bollinger_bands():
     })
     
     bb = calculate_bollinger_bands(df)
-    
-    # Upper > Middle > Lower
-    assert (bb['bb_upper'] >= bb['bb_middle']).all()
-    assert (bb['bb_middle'] >= bb['bb_lower']).all()
-    
-    # Price should be within bands most of the time
-    in_bands = ((close >= bb['bb_lower']) & (close <= bb['bb_upper'])).mean()
+
+    # Upper > Middle > Lower — only where the 20-bar warmup is complete
+    # (NaN comparisons are False, so .all() over the warmup always failed)
+    valid = bb.dropna()
+    assert len(valid) == 100 - 19
+    assert (valid['bb_upper'] >= valid['bb_middle']).all()
+    assert (valid['bb_middle'] >= valid['bb_lower']).all()
+
+    # Price should be within bands most of the time (valid rows only)
+    close_valid = close.loc[valid.index]
+    in_bands = ((close_valid >= valid['bb_lower']) & (close_valid <= valid['bb_upper'])).mean()
     assert in_bands > 0.9, f"Price should be within bands >90% of time, got {in_bands}"
     
     print("  ✓ Bollinger Bands test passed")
-    return True
 
 
 def test_atr():
@@ -159,7 +167,6 @@ def test_atr():
     assert atr_high > atr_low, "High vol should have higher ATR"
     
     print("  ✓ ATR test passed")
-    return True
 
 
 def test_no_lookahead_bias():
@@ -172,7 +179,7 @@ def test_no_lookahead_bias():
     close = pd.Series(np.random.randn(n).cumsum() + 100)
     high = close * 1.02
     low = close * 0.98
-    volume = pd.Series(np.random.randn(n).abs() * 1000000)
+    volume = pd.Series(np.abs(np.random.randn(n)) * 1000000)
     
     df = pd.DataFrame({
         'Close': close,
@@ -194,7 +201,6 @@ def test_no_lookahead_bias():
     assert len(result) == len(result_shifted)
     
     print("  ✓ No obvious lookahead bias detected")
-    return True
 
 
 def test_nan_handling():
@@ -221,7 +227,6 @@ def test_nan_handling():
     assert result.isna().any().any(), "Should have some NaN values"
     
     print("  ✓ NaN handling test passed")
-    return True
 
 
 def test_performance():
@@ -236,7 +241,7 @@ def test_performance():
     close = pd.Series(np.random.randn(n).cumsum() + 100)
     high = close * 1.02
     low = close * 0.98
-    volume = pd.Series(np.random.randn(n).abs() * 1000000)
+    volume = pd.Series(np.abs(np.random.randn(n)) * 1000000)
     
     df = pd.DataFrame({
         'Close': close,
@@ -253,7 +258,6 @@ def test_performance():
     assert elapsed < 5.0, f"Should process in <5s, took {elapsed}s"
     
     print("  ✓ Performance test passed")
-    return True
 
 
 def test_all_indicators():
@@ -265,7 +269,7 @@ def test_all_indicators():
     close = pd.Series(np.random.randn(n).cumsum() + 100)
     high = close * 1.02
     low = close * 0.98
-    volume = pd.Series(np.random.randn(n).abs() * 1000000)
+    volume = pd.Series(np.abs(np.random.randn(n)) * 1000000)
     
     df = pd.DataFrame({
         'Close': close,
@@ -282,7 +286,32 @@ def test_all_indicators():
         assert col in result.columns, f"Missing column: {col}"
     
     print(f"  ✓ All {len(expected_cols)} indicators calculated")
-    return True
+
+
+def test_aroon():
+    """Aroon direction: a brand-new high must score Aroon-Up 100, not 0."""
+    print("Testing Aroon...")
+
+    n = 40
+    # Monotonic rise: every bar sets a new high, lows keep rising too
+    up = pd.Series(np.arange(1, n + 1, dtype=float))
+    df_up = pd.DataFrame({'High': up, 'Low': up - 0.5, 'Close': up})
+    aroon = calculate_aroon(df_up, period=25)
+    # Most recent bar is always the rolling high -> Aroon-Up pegged at 100
+    assert aroon['aroon_up'].iloc[-1] == 100.0, \
+        f"new high should give Aroon-Up 100, got {aroon['aroon_up'].iloc[-1]}"
+    # ...and the rolling low is always the oldest bar -> Aroon-Down 0
+    assert aroon['aroon_down'].iloc[-1] == 0.0
+    assert aroon['aroon_osc'].iloc[-1] == 100.0
+
+    # Mirror: monotonic fall -> Aroon-Down 100, Aroon-Up 0
+    down = pd.Series(np.arange(n, 0, -1, dtype=float))
+    df_down = pd.DataFrame({'High': down + 0.5, 'Low': down, 'Close': down})
+    aroon_d = calculate_aroon(df_down, period=25)
+    assert aroon_d['aroon_down'].iloc[-1] == 100.0
+    assert aroon_d['aroon_up'].iloc[-1] == 0.0
+
+    print("  ✓ Aroon test passed")
 
 
 def run_all_tests():
@@ -301,7 +330,8 @@ def run_all_tests():
         test_no_lookahead_bias,
         test_nan_handling,
         test_performance,
-        test_all_indicators
+        test_all_indicators,
+        test_aroon
     ]
     
     passed = 0
@@ -309,8 +339,8 @@ def run_all_tests():
     
     for test in tests:
         try:
-            if test():
-                passed += 1
+            test()
+            passed += 1
         except Exception as e:
             print(f"  ✗ {test.__name__} FAILED: {e}")
             failed += 1
@@ -325,3 +355,38 @@ def run_all_tests():
 if __name__ == "__main__":
     success = run_all_tests()
     sys.exit(0 if success else 1)
+
+def test_package_add_indicators():
+    """The package-level add_indicators API (lowercase-column contract used by
+    the dashboard scripts): all advertised columns appear, inputs are coerced,
+    and validate_dataframe gates the required columns."""
+    print("Testing package add_indicators...")
+
+    import indicators as pkg
+
+    n = 60
+    np.random.seed(7)
+    close = np.abs(np.random.randn(n).cumsum() + 100)
+    df = pd.DataFrame({
+        'open': close * 0.995,
+        'high': close * 1.02,
+        'low': close * 0.98,
+        # strings on purpose: add_indicators must coerce to numeric
+        'close': [str(v) for v in close],
+        'volume': np.abs(np.random.randn(n)) * 1e6,
+    })
+
+    assert pkg.validate_dataframe(df)
+    assert not pkg.validate_dataframe(df.drop(columns=['volume']))
+
+    result = pkg.add_indicators(df)
+    for col in pkg.get_indicator_columns():
+        assert col in result.columns, f"Missing column: {col}"
+
+    # coercion happened and the post-warmup rows are numeric
+    assert result['close'].dtype.kind == 'f'
+    tail = result[pkg.get_indicator_columns()].iloc[-1]
+    assert tail.notna().all(), f"NaN in final row: {tail[tail.isna()].index.tolist()}"
+    assert 0 <= tail['rsi_14'] <= 100
+
+    print("  ✓ package add_indicators test passed")

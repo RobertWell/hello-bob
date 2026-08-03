@@ -5,3 +5,7 @@ __pycache__/
 .mypy_cache/
 
 *.db
+
+# HEL-186: coverage output
+.coverage
+coverage.xml
