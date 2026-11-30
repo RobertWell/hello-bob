@@ -1,0 +1,22 @@
+# HEL-841: gitleaks over the full history on every push and pull request; any finding fails the run.
+# The same pinned image the hello-stock GitLab secret-scan job and the docs vault use (no third-party action).
+# Baseline 2026-12-01: 32 commits, no leaks.
+name: gitleaks
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  gitleaks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: gitleaks (full history)
+        run: |
+          docker run --rm -v "$GITHUB_WORKSPACE:/repo" -w /repo \
+            zricethezav/gitleaks:v8.24.3@sha256:e1b35e12a8c6fa8901f060459cfb6b2fc4c484d3afbe3b029733a3bbfab07055 \
+            git /repo --redact --verbose --exit-code 1
